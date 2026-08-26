@@ -5,14 +5,21 @@ busca, inserção (cisão de página), remoção (concatenação/redistribuiçã
 de página) e desalocação completa. A cada operação, a árvore é impressa
 automaticamente na tela via **ncurses**.
 
-## Arquivos (apenas 2 arquivos-fonte, além do header e do Makefile)
+## Arquivos — apenas 2 arquivos-fonte, sem nenhum `.h`
 
 | Arquivo         | Conteúdo                                                                 |
 |-----------------|---------------------------------------------------------------------------|
-| `btree.h`       | Struct da árvore/página e assinatura de todas as funções                 |
-| `main.c`        | Algoritmos da árvore B (BuscaB, inserção, remoção, desalocação) + `main()` com o laço do menu |
+| `main.c`        | Struct da árvore/página, algoritmos (BuscaB, inserção, remoção, desalocação), funções de acesso e `main()` com o laço do menu |
 | `ncurses_ui.c`  | Toda a interface ncurses: impressão da árvore, status, menu e leitura de entrada |
 | `Makefile`      | Apenas por conveniência (não é a única forma de compilar — veja abaixo)  |
+
+Como não há arquivo `.h`, cada um dos dois arquivos declara localmente
+os protótipos das funções que usa do outro (bloco comentado
+"PROTOTIPOS DE ..." no topo de cada um). Para `ncurses_ui.c`, a árvore
+é um **tipo opaco**: ele nunca acessa os campos internos de
+`BTree`/`BTreeNode` diretamente, apenas através de funções de acesso
+definidas em `main.c` (`btree_get_d`, `btree_get_root`, `node_is_leaf`,
+`node_num_keys`, `node_key_at`, `node_child_at`).
 
 ## Compilando
 
@@ -26,7 +33,7 @@ make
 gcc -Wall -Wextra -std=c11 -O2 -o btree main.c ncurses_ui.c -lncurses
 ```
 
-Se faltar o header do ncurses (`ncurses.h`), instale com:
+Se faltar o header do ncurses, instale com:
 ```bash
 sudo apt-get install libncurses-dev
 ```
@@ -63,9 +70,8 @@ sudo apt-get install libncurses-dev
 
 **Inserção**: desce-se até a folha correta (BuscaB) e inclui-se a
 chave. Se a página passa a ter 2d+1 chaves, ela é **cindida**: fica com
-d chaves (p0,(s1,p1),...,(sd,pd)); uma nova página recebe as demais
-(pd+1,(sd+2,pd+2),...,(s2d+1,p2d+1)); a chave mediana sobe para a
-página pai — cisão que pode se propagar até a raiz.
+d chaves; uma nova página recebe as demais; a chave mediana sobe para
+a página pai — cisão que pode se propagar até a raiz.
 
 **Remoção**: se a chave está numa folha, remove-se diretamente. Se está
 numa página interna, ela é substituída pela chave **imediatamente
