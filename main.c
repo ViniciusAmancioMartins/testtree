@@ -1,9 +1,27 @@
 /* ============================================================================
  * main.c
  *
- * Implementacao da arvore B (busca, insercao, remocao, desalocacao) e o
- * programa principal, que conduz o laço do menu usando as funcoes de
- * interface declaradas em btree.h e implementadas em ncurses_ui.c.
+ * Arvore B de ordem d (d natural), para chaves inteiras, seguindo a
+ * definicao classica de pagina/entrada (Szwarcfiter & Markenzon):
+ *
+ *   - A raiz e uma folha ou tem pelo menos dois filhos.
+ *   - Cada pagina, exceto raiz e folhas, possui no minimo d+1 filhos.
+ *   - Cada pagina tem no maximo 2d+1 filhos.
+ *   - Todas as folhas estao no mesmo nivel.
+ *   - Uma pagina com m chaves possui m+1 filhos: p0,p1,...,pm.
+ *   - A raiz possui entre 1 e 2d chaves (ou a arvore inteira esta vazia).
+ *   - As demais paginas possuem entre d e 2d chaves.
+ *
+ * Este arquivo contem a estrutura de dados, os algoritmos (BuscaB,
+ * insercao com cisao, remocao com concatenacao/redistribuicao,
+ * desalocacao) e a funcao main() com o laco do menu. As funcoes de
+ * interface (impressao, leitura de teclado) estao em ncurses_ui.c; como
+ * o programa e composto por apenas estes dois arquivos .c (sem nenhum
+ * .h), cada um declara localmente os protótipos do que precisa do
+ * outro -- ver a secao "PROTOTIPOS DE ncurses_ui.c" mais abaixo. Para o
+ * lado de la, a arvore e um tipo OPACO: ncurses_ui.c nunca acessa
+ * node->keys, node->children etc. diretamente, apenas atraves das
+ * funcoes de acesso definidas aqui (node_is_leaf, node_num_keys, ...).
  * ==========================================================================*/
 
 #define _POSIX_C_SOURCE 200809L
@@ -11,7 +29,47 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include "btree.h"
+
+/* --------------------------------------------------------------------------
+ * Estrutura da arvore B
+ * ------------------------------------------------------------------------*/
+
+typedef struct BTreeNode {
+    int n;                       /* numero de chaves (m) atualmente na pagina */
+    int *keys;                   /* s1..sm  (indices 0..n-1), tamanho 2d+1    */
+    struct BTreeNode **children; /* p0..pm  (indices 0..n),   tamanho 2d+2    */
+    int leaf;                    /* 1 se a pagina e uma folha, 0 caso contrario */
+} BTreeNode;
+
+typedef struct BTree {
+    BTreeNode *root; /* raiz da arvore; NULL enquanto a arvore esta vazia */
+    int d;           /* ordem d da arvore, definida na criacao            */
+} BTree;
+
+/* Informacoes sobre o que mudou em uma operacao de insercao/remocao,
+ * usadas apenas dentro deste arquivo para montar a mensagem de status
+ * exibida ao usuario. */
+typedef struct {
+    int splits;          /* insercao: quantas cisoes de pagina ocorreram      */
+    int was_internal;    /* remocao: 1 se a chave estava numa pagina interna  */
+    int successor_key;   /* remocao: chave sucessora usada na substituicao    */
+    int concatenations;  /* remocao: quantas concatenacoes de pagina ocorreram*/
+    int redistributions; /* remocao: quantas redistribuicoes ocorreram        */
+} BTreeOpInfo;
+
+/* --------------------------------------------------------------------------
+ * PROTOTIPOS DE ncurses_ui.c
+ * (definidos naquele arquivo; repetidos aqui pois o programa nao usa
+ * nenhum arquivo .h -- devem ficar identicos aos das definicoes reais)
+ * ------------------------------------------------------------------------*/
+
+void ui_init(void);
+void ui_shutdown(void);
+void ui_print_status(const char *msg);
+void ui_print_tree(const BTree *t);
+void ui_print_menu(void);
+int  ui_read_choice(void);
+int  ui_ask_int(const char *prompt, int *out);
 
 /* --------------------------------------------------------------------------
  * Criacao / desalocacao de paginas
@@ -22,7 +80,7 @@ static BTreeNode *node_create(int d, int leaf) {
     if (!node) { fprintf(stderr, "Erro: memoria insuficiente.\n"); exit(EXIT_FAILURE); }
     node->n = 0;
     node->leaf = leaf;
-    /* +1 chave e +1 filho de folga (ver comentario no topo de btree.h) */
+    /* +1 chave e +1 filho de folga (usados apenas durante cisao/concatenacao) */
     node->keys = (int *) malloc(sizeof(int) * (size_t) (2 * d + 1));
     node->children = (BTreeNode **) malloc(sizeof(BTreeNode *) * (size_t) (2 * d + 2));
     if (!node->keys || !node->children) { fprintf(stderr, "Erro: memoria insuficiente.\n"); exit(EXIT_FAILURE); }
@@ -60,14 +118,24 @@ void btree_destroy(BTree *t) {
 int btree_is_empty(const BTree *t) { return t->root == NULL; }
 
 /* --------------------------------------------------------------------------
+ * Funcoes de acesso (para ncurses_ui.c imprimir a arvore sem enxergar
+ * os campos internos de BTreeNode/BTree diretamente).
+ * ------------------------------------------------------------------------*/
+
+int btree_get_d(const BTree *t) { return t->d; }
+const BTreeNode *btree_get_root(const BTree *t) { return t->root; }
+int node_is_leaf(const BTreeNode *node) { return node->leaf; }
+int node_num_keys(const BTreeNode *node) { return node->n; }
+int node_key_at(const BTreeNode *node, int i) { return node->keys[i]; }
+const BTreeNode *node_child_at(const BTreeNode *node, int i) { return node->children[i]; }
+
+/* --------------------------------------------------------------------------
  * Algoritmo BuscaB
  *
  * Em cada pagina, procura-se a primeira posicao i tal que x <= s[i]; se
  * s[i] == x, a chave foi encontrada nesta pagina (f=1). Caso contrario,
- * a busca prossegue pelo filho pont[i] (proxima pagina do nivel abaixo);
- * se a pagina atual e uma folha e a chave nao foi achada nela, a busca
- * termina sem sucesso (f=0), com pt apontando para essa folha e g=i
- * sendo a posicao onde x deveria ser inserida.
+ * a busca prossegue pelo filho pont[i]; se a pagina atual e uma folha e
+ * a chave nao foi achada, a busca termina sem sucesso (f=0).
  * ------------------------------------------------------------------------*/
 
 static int find_index(const BTreeNode *node, int key) {
