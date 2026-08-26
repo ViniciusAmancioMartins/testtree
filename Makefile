@@ -9,7 +9,7 @@ all: $(TARGET)
 $(TARGET): $(OBJS)
 	$(CC) $(CFLAGS) -o $(TARGET) $(OBJS) $(LDLIBS)
 
-%.o: %.c btree.h
+%.o: %.c
 	$(CC) $(CFLAGS) -c $< -o $@
 
 clean:
